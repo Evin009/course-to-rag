@@ -262,3 +262,64 @@ def test_problems_reach_the_row_and_clear_on_retry(client):
     with patch("aicc_demo.export.export_course", side_effect=fake_export):
         row = client.post(f"/api/projects/{project['id']}/extract", json={"link_ids": [link_id]}).json()["links"][0]
     assert row["status"] == "done" and not row["problems"]
+
+
+# ---------- optional Canvas token pasted for one scan ----------
+
+def _recording_find(seen):
+    def find(url, client=None, **kwargs):
+        seen.append(client.session.headers["Authorization"] if client else None)
+        return FOUND[:1]
+    return find
+
+
+def test_pasted_canvas_token_is_used_for_the_scan_and_not_stored(client, tmp_path):
+    seen = []
+    with patch("aicc_demo.canvas.find_linked_courses", side_effect=_recording_find(seen)):
+        r = client.post("/api/projects", json={"name": "Mentor", "url": CANVAS_URL, "canvas_token": "  tok-123 "})
+
+    assert r.status_code == 201
+    assert seen == ["Bearer tok-123"]
+    assert "tok-123" not in r.text
+    assert "tok-123" not in client.get(f"/api/projects/{r.json()['id']}").text
+    assert "tok-123" not in (tmp_path / "projects.json").read_text()
+
+
+def test_empty_pasted_token_falls_back_to_the_server_token(client):
+    seen = []
+    with patch("aicc_demo.canvas.find_linked_courses", side_effect=_recording_find(seen)):
+        client.post("/api/projects", json={"name": "Mine", "url": CANVAS_URL, "canvas_token": "   "})
+
+    assert seen == [None]
+
+
+def test_rejected_pasted_token_is_reported_without_echoing_it(client):
+    error = ValueError("Canvas rejected the access token (401). Make a new one.")
+    with patch("aicc_demo.canvas.find_linked_courses", side_effect=error):
+        project = client.post("/api/projects", json={"name": "X", "url": CANVAS_URL, "canvas_token": "tok-bad"}).json()
+
+    assert project["scan"]["status"] == "error"
+    assert "Canvas token you entered" in project["scan"]["error"]
+    assert "tok-bad" not in project["scan"]["error"]
+
+
+def test_token_is_ignored_for_a_single_rise_link(client):
+    source = type("S", (), {"kind": "share", "course_json": {"course": {"title": "Suture Course"}}})()
+    with patch("aicc_demo.web.worker.load_course", return_value=source):
+        project = client.post("/api/projects", json={
+            "name": "Suture", "url": "https://share.articulate.com/abcdefghijkl", "canvas_token": "tok-123"}).json()
+
+    assert project["scan"]["status"] == "done"
+    assert [l["title"] for l in project["links"]] == ["Suture Course"]
+
+
+def test_rescan_accepts_a_token(client):
+    with patch("aicc_demo.canvas.find_linked_courses", return_value=FOUND[:1]):
+        project = client.post("/api/projects", json={"name": "COT", "url": CANVAS_URL}).json()
+    seen = []
+    with patch("aicc_demo.canvas.find_linked_courses", side_effect=_recording_find(seen)):
+        r = client.post(f"/api/projects/{project['id']}/scan", json={"canvas_token": "tok-9"})
+        client.post(f"/api/projects/{project['id']}/scan")
+
+    assert r.status_code == 200
+    assert seen == ["Bearer tok-9", None]

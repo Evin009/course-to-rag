@@ -25,6 +25,16 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 class NewProject(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     url: str = Field(min_length=1, max_length=2000)
+    # Pasted by the user for this one scan; passed in memory, never stored.
+    canvas_token: str | None = Field(default=None, max_length=500)
+
+
+class ScanRequest(BaseModel):
+    canvas_token: str | None = Field(default=None, max_length=500)
+
+
+def pasted_token(value: str | None) -> str | None:
+    return (value or "").strip() or None
 
 
 class ExtractRequest(BaseModel):
@@ -125,7 +135,7 @@ def create_app(
             if existing["slug"] == slug:
                 raise HTTPException(409, {"message": f"A project named “{name}” already exists"})
         project = store.create(name, url, slug, key)
-        worker.start_scan(project["id"])
+        worker.start_scan(project["id"], pasted_token(body.canvas_token))
         return public(store.get(project["id"]))
 
     @app.get("/api/projects/{project_id}")
@@ -153,10 +163,10 @@ def create_app(
         store.delete(project_id)
 
     @app.post("/api/projects/{project_id}/scan")
-    def rescan(project_id: str) -> dict:
+    def rescan(project_id: str, body: ScanRequest | None = None) -> dict:
         if get_project(project_id)["scan"]["status"] == "scanning":
             raise HTTPException(409, "A scan is already running")
-        worker.start_scan(project_id)
+        worker.start_scan(project_id, pasted_token(body.canvas_token if body else None))
         return public(store.get(project_id))
 
     @app.post("/api/projects/{project_id}/extract")

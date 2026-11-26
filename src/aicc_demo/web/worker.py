@@ -16,14 +16,31 @@ from aicc_demo.web.store import now
 DEFAULT_WORKERS = 2
 
 
-def find_course_links(url: str) -> list[dict]:
-    """Rows for the table: every Rise course in a Canvas course, or the one course a link points at."""
+PASTED_TOKEN_REJECTED = (
+    "Canvas rejected the Canvas token you entered (401). Check it in Canvas: "
+    "Account > Settings > Approved Integrations, or make a new one."
+)
+
+
+def find_course_links(url: str, canvas_token: str | None = None) -> list[dict]:
+    """Rows for the table: every Rise course in a Canvas course, or the one course a link points at.
+
+    `canvas_token` is a token the user pasted for this scan only; without one
+    the server's own token is used. It is never stored.
+    """
     try:
-        canvas.parse_canvas_course_url(url)
+        base_url, _ = canvas.parse_canvas_course_url(url)
         is_canvas = True
     except ValueError:
         is_canvas = False
     if is_canvas:
+        kwargs = {"client": canvas.CanvasClient(base_url, canvas_token)} if canvas_token else {}
+        try:
+            found = canvas.find_linked_courses(url, **kwargs)
+        except ValueError as exc:
+            if canvas_token and "401" in str(exc):
+                raise ValueError(PASTED_TOKEN_REJECTED) from None
+            raise
         return [
             {
                 "module": c.module,
@@ -33,7 +50,7 @@ def find_course_links(url: str) -> list[dict]:
                 "extractable": c.extractable,
                 "canvas_url": c.item_url,
             }
-            for c in canvas.find_linked_courses(url)
+            for c in found
         ]
     source = load_course(url)  # raises ValueError for anything that is not a Rise course
     title = (source.course_json.get("course") or {}).get("title") or url
@@ -114,16 +131,16 @@ class Worker:
         with self._locks_guard:
             return self._course_locks[course_url]
 
-    def start_scan(self, project_id: str) -> None:
+    def start_scan(self, project_id: str, canvas_token: str | None = None) -> None:
         self.store.update_scan(project_id, status="scanning", error=None)
-        self.scanner.submit(self._scan, project_id)
+        self.scanner.submit(self._scan, project_id, canvas_token)
 
-    def _scan(self, project_id: str) -> None:
+    def _scan(self, project_id: str, canvas_token: str | None = None) -> None:
         project = self.store.get(project_id)
         if project is None:
             return
         try:
-            rows = find_course_links(project["url"])
+            rows = find_course_links(project["url"], canvas_token)
         except Exception as exc:  # shown to the user as the scan error
             self.store.update_scan(project_id, status="error", error=str(exc), finished_at=now())
             return

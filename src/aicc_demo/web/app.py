@@ -6,7 +6,8 @@ import zipfile
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -33,8 +34,15 @@ class ScanRequest(BaseModel):
     canvas_token: str | None = Field(default=None, max_length=500)
 
 
+TOKEN_CHARS = re.compile(r"[\x21-\x7e]+")
+
+
 def pasted_token(value: str | None) -> str | None:
-    return (value or "").strip() or None
+    token = (value or "").strip() or None
+    if token is not None and not TOKEN_CHARS.fullmatch(token):
+        # Not echoed: a token can't hold spaces, line breaks or non-ASCII.
+        raise HTTPException(422, "That Canvas token has characters a token can't have (spaces or line breaks). Copy it again.")
+    return token
 
 
 class ExtractRequest(BaseModel):
@@ -92,6 +100,12 @@ def create_app(
     pdf_store = pdf_store or LocalPdfStore(pdf_root)
     worker = worker or Worker(store, pdf_store, executor)
     app = FastAPI(title="Course to PDF", docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc: RequestValidationError):
+        # FastAPI's default echoes the submitted values, which can include a pasted Canvas token.
+        detail = [{"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail})
 
     def get_project(project_id: str) -> dict:
         project = store.get(project_id)
@@ -187,7 +201,8 @@ def create_app(
             raise HTTPException(404, "Only the cloud app waits for the local runner")
         if link["status"] != "queued" or link.get("runner") != "local":
             raise HTTPException(409, "This row is not waiting for the local runner")
-        worker.skip_youtube(project, link)
+        if not worker.skip_youtube(project, link):
+            raise HTTPException(409, "The local runner has just started this course")
         return with_runner(store.get(project_id), store)
 
     @app.get("/api/projects/{project_id}/links/{link_id}/pdf")

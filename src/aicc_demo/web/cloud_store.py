@@ -84,11 +84,51 @@ class FirestoreProjectStore:
         )
 
     def runner_entries(self) -> list[dict]:
+        """Queued courses no runner has claimed yet, oldest first."""
         entries = [snapshot.to_dict() for snapshot in self.db.collection("runner_queue").stream()]
-        return sorted(entries, key=lambda entry: entry["created_at"])
+        return sorted((e for e in entries if not e.get("claimed_by")), key=lambda entry: entry["created_at"])
 
-    def has_runner_entry(self, link_id: str) -> bool:
-        return self.db.collection("runner_queue").document(link_id).get().exists
+    # The runner (claim) and the Skip YouTube button (take) race for the same
+    # entry. Each writes only if the entry is unchanged since it read it, so
+    # exactly one of them wins.
+    def _unclaimed(self, link_id: str):
+        ref = self.db.collection("runner_queue").document(link_id)
+        snapshot = ref.get()
+        if not snapshot.exists or snapshot.to_dict().get("claimed_by"):
+            return ref, None
+        return ref, self.db.write_option(last_update_time=snapshot.update_time)
+
+    def claim_runner_entry(self, link_id: str, host: str) -> bool:
+        """Mark the entry as being run; it stays in the queue until finished, so a crash reruns it."""
+        from google.api_core.exceptions import FailedPrecondition, NotFound
+
+        ref, option = self._unclaimed(link_id)
+        if option is None:
+            return False
+        try:
+            ref.update({"claimed_by": host, "claimed_at": now()}, option=option)
+        except (FailedPrecondition, NotFound):
+            return False
+        return True
+
+    def take_runner_entry(self, link_id: str) -> bool:
+        """Remove an entry no runner has started, for running it in the cloud instead."""
+        from google.api_core.exceptions import FailedPrecondition, NotFound
+
+        ref, option = self._unclaimed(link_id)
+        if option is None:
+            return False
+        try:
+            ref.delete(option=option)
+        except (FailedPrecondition, NotFound):
+            return False
+        return True
+
+    def release_runner_claims(self) -> None:
+        """At runner start: claims left by a runner that crashed or was stopped go back in the queue."""
+        for snapshot in self.db.collection("runner_queue").stream():
+            if snapshot.to_dict().get("claimed_by"):
+                snapshot.reference.update({"claimed_by": None, "claimed_at": None})
 
     def finish_runner_entry(self, link_id: str) -> None:
         self.db.collection("runner_queue").document(link_id).delete()

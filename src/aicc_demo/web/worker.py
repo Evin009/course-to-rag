@@ -1,6 +1,7 @@
 """Background work for the web UI: scanning a course URL and extracting PDFs."""
 import os
 import sys
+from urllib.parse import urlsplit
 import threading
 from collections import defaultdict
 from concurrent.futures import Executor, ThreadPoolExecutor
@@ -16,6 +17,11 @@ from aicc_demo.web.store import now
 DEFAULT_WORKERS = 2
 
 
+SERVER_TOKEN_HOST = ".instructure.com"
+SERVER_TOKEN_HOST_ONLY = (
+    "This app only sends its own Canvas token to *.instructure.com sites. "
+    "To scan another Canvas site, paste your own Canvas token."
+)
 PASTED_TOKEN_REJECTED = (
     "Canvas rejected the Canvas token you entered (401). Check it in Canvas: "
     "Account > Settings > Approved Integrations, or make a new one."
@@ -34,13 +40,22 @@ def find_course_links(url: str, canvas_token: str | None = None) -> list[dict]:
     except ValueError:
         is_canvas = False
     if is_canvas:
+        if not canvas_token and not urlsplit(base_url).hostname.endswith(SERVER_TOKEN_HOST):
+            # The server's own token must never go to a site someone typed in.
+            raise ValueError(SERVER_TOKEN_HOST_ONLY)
         kwargs = {"client": canvas.CanvasClient(base_url, canvas_token)} if canvas_token else {}
         try:
             found = canvas.find_linked_courses(url, **kwargs)
-        except ValueError as exc:
-            if canvas_token and "401" in str(exc):
+        except Exception as exc:
+            if not canvas_token:
+                raise
+            # Never let a message that might quote the pasted token reach the stored scan error.
+            if isinstance(exc, ValueError) and "401" in str(exc):
                 raise ValueError(PASTED_TOKEN_REJECTED) from None
-            raise
+            if isinstance(exc, ValueError):
+                raise
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            raise ValueError(f"Canvas request failed{f' ({status})' if status else ''} using the token you entered.") from None
         return [
             {
                 "module": c.module,
@@ -213,11 +228,16 @@ class CloudRunWorker(Worker):
         if cloud_links:
             self._launch_cloud(project, cloud_links, text_only)
 
-    def skip_youtube(self, project: dict, link: dict) -> None:
-        """Run a row that is waiting for the runner in the cloud now, without its YouTube videos."""
-        self.store.finish_runner_entry(link["id"])
+    def skip_youtube(self, project: dict, link: dict) -> bool:
+        """Run a row that is waiting for the runner in the cloud now, without its YouTube videos.
+
+        False if the runner started it first.
+        """
+        if not self.store.take_runner_entry(link["id"]):
+            return False
         self.store.update_link(project["id"], link["id"], runner=None, progress="Waiting")
         self._launch_cloud(project, [link], text_only=False, skip_youtube=True)
+        return True
 
     def _launch_cloud(self, project: dict, links: list[dict], text_only: bool, skip_youtube: bool = False) -> None:
         from google.cloud import run_v2

@@ -55,14 +55,14 @@ def load_credentials(project: str):
         return GcloudCredentials(project)
 
 
-def process_next(store, pdf_store, scratch_dir: str, on_start=None) -> bool:
+def process_next(store, pdf_store, scratch_dir: str, on_start=None, host: str = "runner") -> bool:
     """Extract the oldest queued course; False if the queue is empty."""
     entries = store.runner_entries()
     if not entries:
         return False
     entry = entries[0]
     # The cloud app may have taken this row since we listed the queue (Skip YouTube).
-    if not store.has_runner_entry(entry["link_id"]):
+    if not store.claim_runner_entry(entry["link_id"], host):
         return True
     if on_start:
         on_start(entry)
@@ -102,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Heartbeat failed: {exc}", file=sys.stderr)
             time.sleep(HEARTBEAT_SECONDS)
 
+    # One runner per project: anything still claimed was left by our own crash or Ctrl+C.
+    store.release_runner_claims()
     threading.Thread(target=heartbeat, daemon=True).start()
     print(f"Runner on {host} watching project {args.project} (Ctrl+C to stop)", flush=True)
 
@@ -111,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         while True:
-            worked = process_next(store, pdf_store, scratch_dir, started)
+            worked = process_next(store, pdf_store, scratch_dir, started, host)
             busy["title"] = None
             if worked:
                 print("Finished; checking for more", flush=True)

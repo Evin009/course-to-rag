@@ -323,3 +323,43 @@ def test_rescan_accepts_a_token(client):
 
     assert r.status_code == 200
     assert seen == ["Bearer tok-9", None]
+
+
+def test_token_with_line_breaks_is_refused_without_echoing_it(client):
+    r = client.post("/api/projects", json={"name": "X", "url": CANVAS_URL, "canvas_token": "tok\nSECRET"})
+
+    assert r.status_code == 422
+    assert "SECRET" not in r.text
+
+
+def test_validation_errors_never_echo_the_request(client):
+    r = client.post("/api/projects", json={"url": CANVAS_URL, "canvas_token": "SECRET1"})
+    long = client.post("/api/projects", json={"name": "X", "url": CANVAS_URL, "canvas_token": "S" * 600})
+
+    assert r.status_code == 422 and "SECRET1" not in r.text
+    assert long.status_code == 422 and "S" * 600 not in long.text
+
+
+def test_non_canvas_error_with_pasted_token_hides_details(client):
+    with patch("aicc_demo.canvas.find_linked_courses", side_effect=RuntimeError("header 'Bearer tok-x' invalid")):
+        project = client.post("/api/projects", json={"name": "X", "url": CANVAS_URL, "canvas_token": "tok-x"}).json()
+
+    assert project["scan"]["status"] == "error"
+    assert "tok-x" not in json.dumps(project)
+
+
+def test_server_token_only_goes_to_instructure_hosts(client):
+    with patch("aicc_demo.canvas.find_linked_courses", return_value=[]) as find:
+        project = client.post("/api/projects", json={"name": "Evil", "url": "https://evil.example.com/courses/1"}).json()
+
+    find.assert_not_called()
+    assert project["scan"]["status"] == "error"
+    assert "instructure.com" in project["scan"]["error"]
+
+
+def test_pasted_token_may_go_to_any_canvas_host(client):
+    seen = []
+    with patch("aicc_demo.canvas.find_linked_courses", side_effect=_recording_find(seen)):
+        client.post("/api/projects", json={"name": "Other", "url": "https://canvas.example.edu/courses/5", "canvas_token": "mine"})
+
+    assert seen == ["Bearer mine"]

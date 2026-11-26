@@ -10,6 +10,7 @@ from aicc_demo.web.worker import CloudRunWorker
 class _Snap:
     def __init__(self, ref, data):
         self.reference, self.id, self._data = ref, ref.id, data
+        self.update_time = ref.db.times.get(ref.path)
 
     @property
     def exists(self):
@@ -26,10 +27,22 @@ class _Doc:
     def get(self):
         return _Snap(self, self.db.data.get(self.path))
 
+    def _check(self, option):
+        from google.api_core.exceptions import FailedPrecondition
+        if option is not None and self.db.times.get(self.path) != option["last_update_time"]:
+            raise FailedPrecondition("document changed")
+
+    def _touch(self):
+        self.db.clock += 1
+        self.db.times[self.path] = self.db.clock
+
     def set(self, data):
         self.db.data[self.path] = dict(data)
+        self._touch()
 
-    def update(self, fields):
+    def update(self, fields, option=None):
+        self._check(option)
+        self._touch()
         doc = self.db.data[self.path]  # KeyError like Firestore's NotFound
         for key, value in fields.items():
             target = doc
@@ -38,8 +51,10 @@ class _Doc:
                 target = target.setdefault(part, {})
             target[leaf] = value
 
-    def delete(self):
+    def delete(self, option=None):
+        self._check(option)
         self.db.data.pop(self.path, None)
+        self.db.times.pop(self.path, None)
 
     def collection(self, name):
         return _Col(self.db, f"{self.path}/{name}")
@@ -80,6 +95,11 @@ class _Batch:
 class FakeFirestore:
     def __init__(self):
         self.data = {}
+        self.times = {}
+        self.clock = 0
+
+    def write_option(self, last_update_time):
+        return {"last_update_time": last_update_time}
 
     def collection(self, name):
         return _Col(self, name)
@@ -280,6 +300,8 @@ def test_runner_error_fails_the_row_but_ctrl_c_keeps_it_queued():
     with patch("aicc_demo.web.runner.run_extraction", side_effect=KeyboardInterrupt):
         with pytest.raises(KeyboardInterrupt):
             runner.process_next(store, MagicMock(), "scratch")
+    assert store.runner_entries() == []      # still claimed by this run...
+    store.release_runner_claims()           # ...until the runner starts again
     assert len(store.runner_entries()) == 1  # restarts next time
 
     with patch("aicc_demo.web.runner.run_extraction", side_effect=RuntimeError("network down")):
@@ -428,8 +450,58 @@ def test_runner_ignores_an_entry_removed_before_start():
     store.enqueue_for_runner(pid, ids[0], False)
 
     # The cloud app took the row (Skip YouTube) between listing and starting.
-    with patch.object(store, "has_runner_entry", return_value=False), \
+    with patch.object(store, "claim_runner_entry", return_value=False), \
          patch("aicc_demo.web.runner.run_extraction") as mock_run:
         assert runner.process_next(store, MagicMock(), "scratch") is True
 
     mock_run.assert_not_called()
+
+
+def test_runner_claim_and_skip_cannot_both_win():
+    store, pid, ids = _store_with_rows(YOUTUBE_ROW)
+    store.enqueue_for_runner(pid, ids[0], False)
+
+    assert store.claim_runner_entry(ids[0], "evins-mac") is True
+    assert store.take_runner_entry(ids[0]) is False      # Skip loses: runner has it
+    assert store.claim_runner_entry(ids[0], "other") is False
+    assert store.runner_entries() == []                   # claimed entries aren't offered again
+
+    store.release_runner_claims()                         # runner restarted after a crash
+    assert [e["link_id"] for e in store.runner_entries()] == [ids[0]]
+    assert store.take_runner_entry(ids[0]) is True        # now Skip wins
+    assert store.claim_runner_entry(ids[0], "evins-mac") is False
+
+
+def test_skip_and_claim_race_on_the_same_snapshot():
+    store, pid, ids = _store_with_rows(YOUTUBE_ROW)
+    store.enqueue_for_runner(pid, ids[0], False)
+    ref = store.db.collection("runner_queue").document(ids[0])
+    stale = ref.get()
+    store.claim_runner_entry(ids[0], "evins-mac")
+    from google.api_core.exceptions import FailedPrecondition
+    import pytest
+    with pytest.raises(FailedPrecondition):
+        ref.delete(option=store.db.write_option(last_update_time=stale.update_time))
+
+
+def test_skip_is_refused_once_the_runner_claimed_the_course():
+    store, pid, ids = _store_with_rows(YOUTUBE_ROW)
+    jobs = MagicMock()
+    client = _skip_client(store, jobs)
+    client.post(f"/api/projects/{pid}/extract", json={"link_ids": ids})
+    store.claim_runner_entry(ids[0], "evins-mac")   # row still says queued for a moment
+
+    r = client.post(f"/api/projects/{pid}/links/{ids[0]}/skip-youtube")
+
+    assert r.status_code == 409
+    jobs.run_job.assert_not_called()
+
+
+def test_skip_refused_for_a_cloud_queued_row():
+    store, pid, ids = _store_with_rows(ROW)
+    jobs = MagicMock()
+    client = _skip_client(store, jobs)
+    store.update_link(pid, ids[0], status="queued", runner=None)
+
+    assert client.post(f"/api/projects/{pid}/links/{ids[0]}/skip-youtube").status_code == 409
+    jobs.run_job.assert_not_called()

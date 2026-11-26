@@ -8,7 +8,7 @@ interface Props {
   config: AppConfig | null;
   projects: ProjectSummary[];
   onCancel: () => void;
-  onCreate: (name: string, url: string) => Promise<void>;
+  onCreate: (name: string, url: string, canvasToken?: string) => Promise<void>;
   onOpenExisting: (projectId: string) => void;
 }
 
@@ -18,6 +18,8 @@ export function NewProjectDialog({ config, projects, onCancel, onCreate, onOpenE
   const [nameTouched, setNameTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [canvasToken, setCanvasToken] = useState("");
+  const [showToken, setShowToken] = useState(false);
   const [serverDuplicate, setServerDuplicate] = useState<{ id: string; name: string } | null>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const detected = detectUrl(url);
@@ -46,7 +48,8 @@ export function NewProjectDialog({ config, projects, onCancel, onCreate, onOpenE
     setSaving(true);
     setError(null);
     try {
-      await onCreate(name.trim(), url.trim());
+      await onCreate(name.trim(), url.trim(), detected.kind === "canvas" ? canvasToken.trim() || undefined : undefined);
+      setCanvasToken("");
     } catch (err) {
       const data = err instanceof ApiError ? err.data : {};
       if (typeof data.project_id === "string") {
@@ -86,11 +89,19 @@ export function NewProjectDialog({ config, projects, onCancel, onCreate, onOpenE
           </div>
         )}
 
-        {detected.kind === "canvas" && config && !config.canvas_token && (
-          <div className="banner banner-warn">
-            <AlertIcon size={16} />
-            <div>No Canvas token found. Add <code>CANVAS_TOKEN=…</code> to <code>.env</code> in the project folder, then restart the app.</div>
-          </div>
+        {detected.kind === "canvas" && (
+          <details className="token-field" open={showToken || (config ? !config.canvas_token : false)}
+            onToggle={(e) => setShowToken((e.target as HTMLDetailsElement).open)}>
+            <summary>Use your own Canvas token (optional)</summary>
+            <label className="field">
+              <input className="input" type="password" value={canvasToken} onChange={(e) => setCanvasToken(e.target.value)}
+                placeholder="Paste a Canvas access token" autoComplete="off" spellCheck={false} maxLength={500} />
+              <span className="field-hint">
+                Used only to scan this course. Not saved. Make one in Canvas: Account → Settings → New Access Token.
+                {config && !config.canvas_token && " This app has no Canvas token of its own, so one is needed for Canvas courses."}
+              </span>
+            </label>
+          </details>
         )}
 
         <label className="field">

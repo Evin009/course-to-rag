@@ -2,7 +2,14 @@ import { formatAgo, formatBytes, formatDuration } from "../format";
 import type { Link, RunnerStatus } from "../types";
 import { AlertIcon, CheckIcon, ClockIcon, LockIcon, Spinner } from "./Icons";
 
-export function StatusCell({ link, now, runner }: { link: Link; now: number; runner?: RunnerStatus }) {
+interface Props {
+  link: Link;
+  now: number;
+  runner?: RunnerStatus;
+  onSkipYoutube?: () => void;
+}
+
+export function StatusCell({ link, now, runner, onSkipYoutube }: Props) {
   switch (link.status) {
     case "running": {
       const elapsed = link.started_at ? formatDuration(now - link.started_at) : "";
@@ -27,6 +34,12 @@ export function StatusCell({ link, now, runner }: { link: Link; now: number; run
             </span>
           ) : (
             link.progress && <span className="status-detail">{link.progress}</span>
+          )}
+          {link.runner === "local" && onSkipYoutube && (
+            <button type="button" className="btn btn-small btn-ghost skip-youtube" onClick={onSkipYoutube}
+              title="Make the PDF in the cloud now. YouTube videos are left out and listed as missing.">
+              Skip YouTube videos and extract now
+            </button>
           )}
         </div>
       );

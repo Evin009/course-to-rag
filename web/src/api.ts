@@ -35,11 +35,20 @@ export const api = {
   config: () => request<AppConfig>("/api/config"),
   projects: () => request<ProjectSummary[]>("/api/projects"),
   project: (id: string) => request<Project>(`/api/projects/${id}`),
-  createProject: (name: string, url: string) =>
-    request<Project>("/api/projects", { method: "POST", body: JSON.stringify({ name, url }) }),
+  createProject: (name: string, url: string, canvasToken?: string) =>
+    request<Project>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify({ name, url, canvas_token: canvasToken || null }),
+    }),
   deleteProject: (id: string, deletePdfs: boolean) =>
     request<void>(`/api/projects/${id}?delete_pdfs=${deletePdfs}`, { method: "DELETE" }),
-  rescan: (id: string) => request<Project>(`/api/projects/${id}/scan`, { method: "POST" }),
+  rescan: (id: string, canvasToken?: string) =>
+    request<Project>(`/api/projects/${id}/scan`, {
+      method: "POST",
+      body: JSON.stringify({ canvas_token: canvasToken || null }),
+    }),
+  skipYoutube: (projectId: string, linkId: string) =>
+    request<Project>(`/api/projects/${projectId}/links/${linkId}/skip-youtube`, { method: "POST" }),
   extract: (id: string, linkIds: string[], textOnly: boolean) =>
     request<Project>(`/api/projects/${id}/extract`, {
       method: "POST",

@@ -86,8 +86,11 @@ export default function App() {
             project={project}
             config={config}
             now={now}
-            onRescan={async () => {
-              try { update(await api.rescan(project.id)); } catch (e) { notify((e as Error).message); }
+            onRescan={async (canvasToken) => {
+              try { update(await api.rescan(project.id, canvasToken)); } catch (e) { notify((e as Error).message); }
+            }}
+            onSkipYoutube={async (linkId) => {
+              try { update(await api.skipYoutube(project.id, linkId)); } catch (e) { notify((e as Error).message); }
             }}
             onExtract={async (ids, textOnly) => {
               try { update(await api.extract(project.id, ids, textOnly)); } catch (e) { notify((e as Error).message); }
@@ -118,8 +121,8 @@ export default function App() {
           projects={projects}
           onOpenExisting={(id) => { setShowNew(false); setSelectedId(id); }}
           onCancel={() => setShowNew(false)}
-          onCreate={async (name, url) => {
-            const created = await api.createProject(name, url);
+          onCreate={async (name, url, canvasToken) => {
+            const created = await api.createProject(name, url, canvasToken);
             setShowNew(false);
             setProject(created);
             setSelectedId(created.id);

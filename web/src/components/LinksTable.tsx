@@ -15,10 +15,11 @@ interface Props {
   selected: Set<string>;
   onSelect: (ids: string[], checked: boolean) => void;
   onRetry: (link: Link) => void;
+  onSkipYoutube: (link: Link) => void;
   now: number;
 }
 
-export function LinksTable({ project, selected, onSelect, onRetry, now }: Props) {
+export function LinksTable({ project, selected, onSelect, onRetry, onSkipYoutube, now }: Props) {
   // Group rows by Canvas module, keeping the course's own order.
   const groups: { module: string; links: Link[] }[] = [];
   for (const link of project.links) {
@@ -87,7 +88,7 @@ export function LinksTable({ project, selected, onSelect, onRetry, now }: Props)
                     </div>
                   </td>
                   <td><span className={`kind kind-${link.kind}`}>{KIND_LABEL[link.kind]}</span></td>
-                  <td><StatusCell link={link} now={now} runner={project.runner} /></td>
+                  <td><StatusCell link={link} now={now} runner={project.runner} onSkipYoutube={() => onSkipYoutube(link)} /></td>
                   <td className="actions">
                     {link.has_pdf && (
                       <a className="btn btn-small" href={api.pdfUrl(project.id, link.id)} download>

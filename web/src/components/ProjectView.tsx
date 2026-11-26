@@ -10,12 +10,15 @@ interface Props {
   project: Project;
   config: AppConfig | null;
   now: number;
-  onRescan: () => Promise<void>;
+  onRescan: (canvasToken?: string) => Promise<void>;
+  onSkipYoutube: (linkId: string) => Promise<void>;
   onExtract: (linkIds: string[], textOnly: boolean) => Promise<void>;
   onRequestDelete: () => void;
 }
 
-export function ProjectView({ project, config, now, onRescan, onExtract, onRequestDelete }: Props) {
+export function ProjectView({ project, config, now, onRescan, onSkipYoutube, onExtract, onRequestDelete }: Props) {
+  const [retryToken, setRetryToken] = useState("");
+  const isCanvas = /\/courses\/\d+/.test(project.url);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [withVideos, setWithVideos] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -74,10 +77,17 @@ export function ProjectView({ project, config, now, onRescan, onExtract, onReque
       {project.scan.status === "error" && (
         <div className="banner banner-error" role="alert">
           <AlertIcon size={18} />
-          <div>
-            <strong>Scan failed.</strong> {project.scan.error}
+          <div className="scan-error">
+            <div><strong>Scan failed.</strong> {project.scan.error}</div>
+            {isCanvas && (
+              <input className="input input-small" type="password" value={retryToken} onChange={(e) => setRetryToken(e.target.value)}
+                placeholder="Your Canvas token (optional, not saved)" autoComplete="off" spellCheck={false} maxLength={500}
+                aria-label="Canvas token for this scan" />
+            )}
           </div>
-          <button className="btn btn-small" onClick={() => void onRescan()}>Try again</button>
+          <button className="btn btn-small" onClick={() => { const t = retryToken.trim(); setRetryToken(""); void onRescan(t || undefined); }}>
+            Try again
+          </button>
         </div>
       )}
 
@@ -125,6 +135,7 @@ export function ProjectView({ project, config, now, onRescan, onExtract, onReque
             project={project}
             selected={selected}
             onSelect={select}
+            onSkipYoutube={(link) => void onSkipYoutube(link.id)}
             onRetry={(link: Link) => void extract([link.id])}
             now={now}
           />

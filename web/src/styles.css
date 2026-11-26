@@ -339,3 +339,12 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
   .links col:nth-child(3), .links th:nth-child(3), .links td:nth-child(3) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+
+/* Optional Canvas token (new project dialog, scan error banner) */
+.token-field { margin: -4px 0 16px; }
+.token-field > summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-bottom: 8px; width: fit-content; }
+.token-field > summary:hover { color: var(--text, inherit); }
+.token-field .field { margin-bottom: 0; }
+.scan-error { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+.input-small { padding: 6px 10px; font-size: 13px; max-width: 340px; }
+.skip-youtube { margin-top: 4px; align-self: flex-start; }

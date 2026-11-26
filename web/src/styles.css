@@ -348,3 +348,8 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
 .scan-error { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
 .input-small { padding: 6px 10px; font-size: 13px; max-width: 340px; }
 .skip-youtube { margin-top: 4px; align-self: flex-start; }
+
+/* Shared-password login (cloud test app) */
+.login-overlay { background: var(--bg, #111); }
+.login { max-width: 380px; }
+.login h2 { margin: 0 0 6px; }

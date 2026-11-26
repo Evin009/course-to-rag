@@ -1,7 +1,10 @@
 """FastAPI app behind the web UI. Run it with `python webapp.py`."""
+import hashlib
+import hmac
 import io
 import os
 import re
+import time
 import zipfile
 from pathlib import Path
 
@@ -28,6 +31,19 @@ class NewProject(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
     # Pasted by the user for this one scan; passed in memory, never stored.
     canvas_token: str | None = Field(default=None, max_length=500)
+
+
+class Login(BaseModel):
+    password: str = Field(max_length=200)
+
+
+SESSION_COOKIE = "aicc_session"
+SESSION_DAYS = 7
+
+
+def session_value(password: str) -> str:
+    """What the login cookie holds: derived from the password, so changing it logs everyone out."""
+    return hmac.new(password.encode(), b"aicc-session-v1", hashlib.sha256).hexdigest()
 
 
 class ScanRequest(BaseModel):
@@ -94,12 +110,35 @@ def create_app(
     store=None,
     pdf_store=None,
     worker=None,
+    app_password: str | None = None,
 ) -> FastAPI:
     """Local by default; the cloud factory below passes Firestore, Cloud Storage and Cloud Run instead."""
     store = store or ProjectStore(str(store_path))
     pdf_store = pdf_store or LocalPdfStore(pdf_root)
     worker = worker or Worker(store, pdf_store, executor)
     app = FastAPI(title="Course to PDF", docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+    if app_password:
+        expected = session_value(app_password)
+
+        @app.middleware("http")
+        async def require_login(request, call_next):
+            # The page and its assets load freely (they hold no data) so they can show the login form.
+            path = request.url.path
+            if path.startswith("/api") and path != "/api/login":
+                if not hmac.compare_digest(request.cookies.get(SESSION_COOKIE, ""), expected):
+                    return JSONResponse(status_code=401, content={"detail": "login required"})
+            return await call_next(request)
+
+        @app.post("/api/login", status_code=204)
+        def login(body: Login):
+            if not hmac.compare_digest(body.password.encode(), app_password.encode()):
+                time.sleep(1)  # slows guessing; the password is long and random anyway
+                raise HTTPException(401, "Wrong password")
+            response = Response(status_code=204)
+            response.set_cookie(SESSION_COOKIE, expected, max_age=SESSION_DAYS * 86400,
+                                httponly=True, secure=True, samesite="lax", path="/")
+            return response
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc: RequestValidationError):
@@ -275,4 +314,5 @@ def create_app_from_env() -> FastAPI:
         region=os.environ["AICC_REGION"],
         job_name=os.environ["AICC_JOB_NAME"],
     )
-    return create_app(store=store, pdf_store=pdf_store, worker=worker)
+    return create_app(store=store, pdf_store=pdf_store, worker=worker,
+                      app_password=os.environ.get("APP_PASSWORD") or None)

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { DeleteProjectDialog } from "./components/DeleteProjectDialog";
+import { LoginScreen } from "./components/LoginScreen";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { ProjectView } from "./components/ProjectView";
 import { Sidebar } from "./components/Sidebar";
@@ -23,6 +24,13 @@ export default function App() {
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now() / 1000);
+  const [needsLogin, setNeedsLogin] = useState(false);
+
+  useEffect(() => {
+    const onLogin = () => setNeedsLogin(true);
+    window.addEventListener("aicc:login-required", onLogin);
+    return () => window.removeEventListener("aicc:login-required", onLogin);
+  }, []);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -74,6 +82,8 @@ export default function App() {
     setProject(p);
     void refreshList();
   };
+
+  if (needsLogin) return <LoginScreen />;
 
   return (
     <div className="app">

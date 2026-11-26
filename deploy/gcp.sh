@@ -94,14 +94,42 @@ gcloud run jobs deploy "$JOB" --image "$IMAGE" --region "$REGION" --service-acco
   --cpu 4 --memory 8Gi --task-timeout 3600 --max-retries 0 --parallelism 0 \
   --set-env-vars "${ENV_VARS}${JOB_EXTRA_ENV}" --set-secrets "CANVAS_TOKEN=${SECRET}:latest${JOB_EXTRA_SECRETS}"
 
-step "Cloud Run service ${SERVICE} (private)"
+# Who can open the app:
+#   ACCESS=password  -> anyone with the link sees a password screen (shared password for testing)
+#   ALLOWED_USERS=.. -> Google sign-in (IAP) for the listed accounts (see below)
+#   neither          -> private to your gcloud login (gcloud run services proxy)
+PW_SECRET="${PW_SECRET:-app-password}"
+SERVICE_SECRETS="CANVAS_TOKEN=${SECRET}:latest"
+if [ "${ACCESS:-}" = "password" ]; then
+  step "Shared password (secret ${PW_SECRET})"
+  if ! gcloud secrets describe "$PW_SECRET" >/dev/null 2>&1; then
+    PW="$(grep -E '^APP_PASSWORD=' "$ROOT/.env" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+    if [ -z "$PW" ]; then
+      PW="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
+      printf '\nAPP_PASSWORD=%s\n' "$PW" >> "$ROOT/.env"
+      echo "  new random password saved in .env as APP_PASSWORD (not printed)"
+    fi
+    printf '%s' "$PW" | gcloud secrets create "$PW_SECRET" --data-file=- --replication-policy automatic >/dev/null
+  else
+    echo "  exists (to change: printf '%s' NEW | gcloud secrets versions add $PW_SECRET --data-file=- , then re-run)"
+  fi
+  gcloud secrets add-iam-policy-binding "$PW_SECRET" --member "serviceAccount:${SA}" \
+    --role roles/secretmanager.secretAccessor >/dev/null
+  SERVICE_SECRETS="${SERVICE_SECRETS},APP_PASSWORD=${PW_SECRET}:latest"
+  # Reachable without a Google login; the app's own password screen guards it.
+  ACCESS_FLAGS=(--no-iap --no-invoker-iam-check)
+else
+  ACCESS_FLAGS=(--no-allow-unauthenticated --invoker-iam-check)
+fi
+
+step "Cloud Run service ${SERVICE}"
 gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --service-account "$SA" \
-  --no-allow-unauthenticated --cpu 1 --memory 1Gi --timeout 300 --max-instances 2 \
-  --set-env-vars "$ENV_VARS" --set-secrets "CANVAS_TOKEN=${SECRET}:latest"
+  "${ACCESS_FLAGS[@]}" --cpu 1 --memory 1Gi --timeout 300 --max-instances 2 \
+  --set-env-vars "$ENV_VARS" --set-secrets "$SERVICE_SECRETS"
 
 # Google sign-in in front of the service: only the listed Google accounts get in.
 # ALLOWED_USERS="you@gmail.com,mentor@gmail.com" ./deploy/gcp.sh  (re-run to add people)
-if [ -n "${ALLOWED_USERS:-}" ]; then
+if [ -n "${ALLOWED_USERS:-}" ] && [ "${ACCESS:-}" != "password" ]; then
   step "Google sign-in (IAP) for ${SERVICE}"
   gcloud services enable iap.googleapis.com cloudresourcemanager.googleapis.com --project "$PROJECT_ID"
   gcloud run services update "$SERVICE" --region "$REGION" --iap
@@ -120,7 +148,9 @@ URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value
 step "Done"
 cat <<MSG
 Open the app:
-  ${URL}   (Google sign-in; only ALLOWED_USERS get in)
+  ${URL}
+  (ACCESS=password: password screen, password in .env as APP_PASSWORD;
+   ALLOWED_USERS: Google sign-in for those accounts)
 Without ALLOWED_USERS the app stays private to your gcloud login:
   gcloud run services proxy ${SERVICE} --region ${REGION} --port 8090
   -> http://127.0.0.1:8090  (127.0.0.1, not localhost: avoids oversized-cookie errors)

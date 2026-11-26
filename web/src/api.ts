@@ -12,6 +12,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
+  if (response.status === 401 && path !== "/api/login") {
+    // The cloud app's password gate: App shows the login screen.
+    window.dispatchEvent(new Event("aicc:login-required"));
+  }
   if (!response.ok) {
     let message = `${response.status} ${response.statusText}`;
     let data: Record<string, unknown> = {};
@@ -33,6 +37,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   config: () => request<AppConfig>("/api/config"),
+  login: (password: string) =>
+    request<void>("/api/login", { method: "POST", body: JSON.stringify({ password }) }),
   projects: () => request<ProjectSummary[]>("/api/projects"),
   project: (id: string) => request<Project>(`/api/projects/${id}`),
   createProject: (name: string, url: string, canvasToken?: string) =>

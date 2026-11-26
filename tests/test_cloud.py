@@ -335,3 +335,101 @@ def test_api_reports_runner_status_only_for_rows_on_the_runner():
 
     store.update_link(pid, ids[0], status="queued", runner="local")
     assert client.get(f"/api/projects/{pid}").json()["runner"]["online"] is False
+
+
+# ---------- skip YouTube videos for a row waiting on the runner ----------
+
+def _skip_client(store, jobs):
+    from fastapi.testclient import TestClient
+    from aicc_demo.web.app import create_app
+
+    worker = CloudRunWorker(store, MagicMock(), "p", "r", "j", jobs_client=jobs, needs_runner=lambda url: True)
+    return TestClient(create_app(store=store, pdf_store=MagicMock(), worker=worker))
+
+
+def test_skip_youtube_moves_a_waiting_row_to_the_cloud_job():
+    store, pid, ids = _store_with_rows(YOUTUBE_ROW)
+    jobs = MagicMock()
+    client = _skip_client(store, jobs)
+    client.post(f"/api/projects/{pid}/extract", json={"link_ids": ids})
+    assert len(store.runner_entries()) == 1 and not jobs.run_job.called
+
+    r = client.post(f"/api/projects/{pid}/links/{ids[0]}/skip-youtube")
+
+    assert r.status_code == 200
+    assert store.runner_entries() == []
+    request = jobs.run_job.call_args.kwargs["request"]
+    env = {e.name: e.value for e in request.overrides.container_overrides[0].env}
+    assert (request.overrides.task_count, env["AICC_LINK_IDS"], env["AICC_SKIP_YOUTUBE"]) == (1, ids[0], "1")
+    row = store.get(pid)["links"][0]
+    assert (row["status"], row["runner"]) == ("queued", None)
+
+
+def test_skip_youtube_refused_for_rows_not_waiting_on_runner():
+    store, pid, ids = _store_with_rows(YOUTUBE_ROW, ROW)
+    jobs = MagicMock()
+    client = _skip_client(store, jobs)
+    store.update_link(pid, ids[0], status="running", runner="local")
+    store.update_link(pid, ids[1], status="done")
+
+    assert client.post(f"/api/projects/{pid}/links/{ids[0]}/skip-youtube").status_code == 409
+    assert client.post(f"/api/projects/{pid}/links/{ids[1]}/skip-youtube").status_code == 409
+    assert client.post(f"/api/projects/{pid}/links/nope/skip-youtube").status_code == 404
+    jobs.run_job.assert_not_called()
+
+
+def test_normal_cloud_job_does_not_skip_youtube():
+    store, pid, ids = _store_with_rows(ROW)
+    jobs = MagicMock()
+    CloudRunWorker(store, MagicMock(), "p", "r", "j", jobs_client=jobs,
+                   needs_runner=lambda url: False).start_extract(pid, ids, text_only=False)
+
+    env = {e.name for e in jobs.run_job.call_args.kwargs["request"].overrides.container_overrides[0].env}
+    assert "AICC_SKIP_YOUTUBE" not in env
+
+
+def test_job_passes_skip_youtube_to_extraction(monkeypatch):
+    from aicc_demo.web import job
+
+    monkeypatch.setenv("AICC_PROJECT_ID", "p1")
+    monkeypatch.setenv("AICC_LINK_IDS", "l1")
+    monkeypatch.setenv("AICC_TEXT_ONLY", "0")
+    monkeypatch.setenv("AICC_SKIP_YOUTUBE", "1")
+    monkeypatch.setenv("CLOUD_RUN_TASK_INDEX", "0")
+    monkeypatch.setattr(job, "WORK_DIR", "/tmp/aicc-test-job")
+    monkeypatch.chdir("/tmp")
+
+    with patch("aicc_demo.web.job.run_extraction") as mock_run:
+        job.main(store=MagicMock(), pdf_store=MagicMock())
+
+    assert mock_run.call_args.kwargs["skip_youtube"] is True
+
+
+def test_run_extraction_forwards_skip_youtube(tmp_path):
+    from aicc_demo.web.worker import run_extraction
+
+    store, pid, ids = _store_with_rows(YOUTUBE_ROW)
+    seen = {}
+
+    def fake_export(course_url, include_video, pdf_dir, progress, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop here")
+
+    with patch("aicc_demo.export.export_course", side_effect=fake_export):
+        run_extraction(store, MagicMock(), pid, ids[0], False, str(tmp_path), skip_youtube=True)
+
+    assert seen == {"skip_youtube": True}
+
+
+def test_runner_ignores_an_entry_removed_before_start():
+    from aicc_demo.web import runner
+
+    store, pid, ids = _store_with_rows(YOUTUBE_ROW)
+    store.enqueue_for_runner(pid, ids[0], False)
+
+    # The cloud app took the row (Skip YouTube) between listing and starting.
+    with patch.object(store, "has_runner_entry", return_value=False), \
+         patch("aicc_demo.web.runner.run_extraction") as mock_run:
+        assert runner.process_next(store, MagicMock(), "scratch") is True
+
+    mock_run.assert_not_called()

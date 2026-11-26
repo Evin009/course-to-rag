@@ -147,6 +147,9 @@ def _read_frame_text(frame_path: str) -> str:
         return ""
 
 
+YOUTUBE_SKIPPED = "YouTube video skipped: local runner was offline"
+
+
 def _video_problem(block: dict, missing: list[str]) -> str:
     """One line for the UI saying what a video is missing, e.g. a failed YouTube download."""
     hint = " (YouTube: video removed or download blocked)" if block["media"]["type"] == "youtube" else ""
@@ -267,11 +270,13 @@ def export_course(
     include_video: bool = True,
     pdf_dir: str = DEFAULT_PDF_DIR,
     progress: Callable[[str], None] | None = None,
+    skip_youtube: bool = False,
 ) -> dict:
     """Run the whole flow for one course link and return the output paths.
 
     `progress`, if given, is called with short status lines ("Video 3 of 8")
-    so a UI can show where a long extraction is.
+    so a UI can show where a long extraction is. `skip_youtube` leaves YouTube
+    videos out (cloud servers can't download them) and lists each as a problem.
     """
     report = progress or (lambda message: None)
     report("Fetching course")
@@ -284,7 +289,12 @@ def export_course(
     print(f"Course: {course['title']} -> {output_dir}", file=sys.stderr)
 
     blocks = [block for lesson in course["lessons"] for block in lesson["blocks"]]
-    video_total = sum(block["label"] == "video" for block in blocks) if include_video else 0
+    if skip_youtube and include_video:
+        for block in blocks:
+            if block["label"] == "video" and block["media"]["type"] == "youtube":
+                block["skipped"] = True
+                block["problem"] = f"{block['title']}: {YOUTUBE_SKIPPED}"
+    video_total = sum(block["label"] == "video" and not block.get("skipped") for block in blocks) if include_video else 0
     image_total = sum(block["label"] == "image" for block in blocks)
     report(f"Images and attachments ({image_total} images)")
     seen_images: dict[str, str] = {}
@@ -295,7 +305,7 @@ def export_course(
                 _process_image(block, output_dir, seen_images)
             elif block["label"] == "attachment":
                 _process_attachment(block, output_dir)
-            elif block["label"] == "video" and include_video:
+            elif block["label"] == "video" and include_video and not block.get("skipped"):
                 videos_done += 1
                 report(f"Video {videos_done} of {video_total}")
                 print(f"[{lesson['title']}] video: {block['media']['url']}", file=sys.stderr)

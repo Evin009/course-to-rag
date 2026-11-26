@@ -61,6 +61,9 @@ def process_next(store, pdf_store, scratch_dir: str, on_start=None) -> bool:
     if not entries:
         return False
     entry = entries[0]
+    # The cloud app may have taken this row since we listed the queue (Skip YouTube).
+    if not store.has_runner_entry(entry["link_id"]):
+        return True
     if on_start:
         on_start(entry)
     try:

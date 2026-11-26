@@ -177,6 +177,19 @@ def create_app(
             raise HTTPException(409, "None of the selected rows can be extracted right now")
         return with_runner(store.get(project_id), store)
 
+    @app.post("/api/projects/{project_id}/links/{link_id}/skip-youtube")
+    def skip_youtube(project_id: str, link_id: str) -> dict:
+        project = get_project(project_id)
+        link = next((l for l in project["links"] if l["id"] == link_id), None)
+        if link is None:
+            raise HTTPException(404, "Row not found")
+        if not hasattr(worker, "skip_youtube"):
+            raise HTTPException(404, "Only the cloud app waits for the local runner")
+        if link["status"] != "queued" or link.get("runner") != "local":
+            raise HTTPException(409, "This row is not waiting for the local runner")
+        worker.skip_youtube(project, link)
+        return with_runner(store.get(project_id), store)
+
     @app.get("/api/projects/{project_id}/links/{link_id}/pdf")
     def download_pdf(project_id: str, link_id: str):
         link = next((l for l in get_project(project_id)["links"] if l["id"] == link_id), None)

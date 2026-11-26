@@ -87,6 +87,9 @@ class FirestoreProjectStore:
         entries = [snapshot.to_dict() for snapshot in self.db.collection("runner_queue").stream()]
         return sorted(entries, key=lambda entry: entry["created_at"])
 
+    def has_runner_entry(self, link_id: str) -> bool:
+        return self.db.collection("runner_queue").document(link_id).get().exists
+
     def finish_runner_entry(self, link_id: str) -> None:
         self.db.collection("runner_queue").document(link_id).delete()
 

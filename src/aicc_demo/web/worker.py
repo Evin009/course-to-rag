@@ -72,7 +72,8 @@ def course_has_youtube(course_url: str) -> bool:
     )
 
 
-def run_extraction(store, pdf_store, project_id: str, link_id: str, text_only: bool, scratch_dir: str) -> None:
+def run_extraction(store, pdf_store, project_id: str, link_id: str, text_only: bool, scratch_dir: str,
+                   skip_youtube: bool = False) -> None:
     """Extract one table row and record the outcome on the row.
 
     Shared by the local worker threads and the Cloud Run job tasks: the
@@ -91,6 +92,7 @@ def run_extraction(store, pdf_store, project_id: str, link_id: str, text_only: b
             include_video=not text_only,
             pdf_dir=scratch_dir,
             progress=lambda message: store.update_link(project_id, link_id, progress=message),
+            **({"skip_youtube": True} if skip_youtube else {}),
         )
         store.update_link(project_id, link_id, progress="Saving PDF")
         ref = pdf_store.save(result["pdf"], project["slug"], pdf_name(link["position"], result["title"]))
@@ -211,7 +213,13 @@ class CloudRunWorker(Worker):
         if cloud_links:
             self._launch_cloud(project, cloud_links, text_only)
 
-    def _launch_cloud(self, project: dict, links: list[dict], text_only: bool) -> None:
+    def skip_youtube(self, project: dict, link: dict) -> None:
+        """Run a row that is waiting for the runner in the cloud now, without its YouTube videos."""
+        self.store.finish_runner_entry(link["id"])
+        self.store.update_link(project["id"], link["id"], runner=None, progress="Waiting")
+        self._launch_cloud(project, [link], text_only=False, skip_youtube=True)
+
+    def _launch_cloud(self, project: dict, links: list[dict], text_only: bool, skip_youtube: bool = False) -> None:
         from google.cloud import run_v2
 
         client = self._jobs_client or run_v2.JobsClient()
@@ -220,6 +228,8 @@ class CloudRunWorker(Worker):
             run_v2.EnvVar(name="AICC_LINK_IDS", value=",".join(link["id"] for link in links)),
             run_v2.EnvVar(name="AICC_TEXT_ONLY", value="1" if text_only else "0"),
         ]
+        if skip_youtube:
+            env.append(run_v2.EnvVar(name="AICC_SKIP_YOUTUBE", value="1"))
         request = run_v2.RunJobRequest(
             name=self.job_path,
             overrides=run_v2.RunJobRequest.Overrides(

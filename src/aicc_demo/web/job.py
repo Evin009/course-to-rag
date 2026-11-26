@@ -1,7 +1,8 @@
 """Entry point of the Cloud Run extraction job: `python -m aicc_demo.web.job`.
 
 The web service starts one execution per Extract click with
-AICC_PROJECT_ID, AICC_LINK_IDS (comma-separated) and AICC_TEXT_ONLY; Cloud
+AICC_PROJECT_ID, AICC_LINK_IDS (comma-separated), AICC_TEXT_ONLY and, when
+the user chose to skip a waiting course's YouTube videos, AICC_SKIP_YOUTUBE; Cloud
 Run runs one task per link and sets CLOUD_RUN_TASK_INDEX in each, so task
 N extracts the N-th link.
 """
@@ -25,12 +26,14 @@ def main(store=None, pdf_store=None) -> int:
         return 0
     project_id = os.environ["AICC_PROJECT_ID"]
     text_only = os.environ.get("AICC_TEXT_ONLY") == "1"
+    skip_youtube = os.environ.get("AICC_SKIP_YOUTUBE") == "1"
     store = store or FirestoreProjectStore()
     pdf_store = pdf_store or GcsPdfStore(os.environ["AICC_BUCKET"])
     os.makedirs(WORK_DIR, exist_ok=True)
     os.chdir(WORK_DIR)
     print(f"task {index}: project {project_id} link {link_ids[index]} text_only={text_only}", file=sys.stderr)
-    run_extraction(store, pdf_store, project_id, link_ids[index], text_only, scratch_dir=os.path.join(WORK_DIR, "pdf"))
+    run_extraction(store, pdf_store, project_id, link_ids[index], text_only,
+                   scratch_dir=os.path.join(WORK_DIR, "pdf"), skip_youtube=skip_youtube)
     # The outcome (done/failed) is on the row; exit 0 so Cloud Run doesn't retry.
     return 0
 

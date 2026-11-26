@@ -265,3 +265,21 @@ def test_export_course_returns_problems(tmp_path):
         outputs = export_course("9enP3jMLBp-wenr5LIa0R", output_dir=str(tmp_path), pdf_dir=str(tmp_path / "pdf"))
 
     assert outputs["problems"] == ["Knot video: no frames"]
+
+
+def test_skip_youtube_leaves_youtube_videos_out_with_a_problem(tmp_path):
+    course = {"title": "Mixed", "lessons": [{"title": "L1", "label": "title", "blocks": [
+        {"label": "video", "title": "Intro", "media": {"type": "youtube", "url": "https://youtu.be/abcdefghijk"}},
+        {"label": "video", "title": "Lab", "media": {"type": "kaltura", "url": "kaltura:1:1_abc"}},
+    ]}]}
+    source = type("S", (), {"kind": "share", "location": "x", "course_json": {}, "asset_url": staticmethod(lambda k: k)})()
+    processed = []
+
+    with patch("aicc_demo.export.load_course", return_value=source), \
+         patch("aicc_demo.export.extract_course", return_value=course), \
+         patch("aicc_demo.export._process_video", side_effect=lambda block, *a: processed.append(block["title"])), \
+         patch("aicc_demo.export.render_course_pdf", side_effect=lambda course, path: path):
+        outputs = export_course("x", output_dir=str(tmp_path), pdf_dir=str(tmp_path / "pdf"), skip_youtube=True)
+
+    assert processed == ["Lab"]
+    assert outputs["problems"] == ["Intro: YouTube video skipped: local runner was offline"]

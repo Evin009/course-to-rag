@@ -99,9 +99,29 @@ gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --service-accou
   --no-allow-unauthenticated --cpu 1 --memory 1Gi --timeout 300 --max-instances 2 \
   --set-env-vars "$ENV_VARS" --set-secrets "CANVAS_TOKEN=${SECRET}:latest"
 
+# Google sign-in in front of the service: only the listed Google accounts get in.
+# ALLOWED_USERS="you@gmail.com,mentor@gmail.com" ./deploy/gcp.sh  (re-run to add people)
+if [ -n "${ALLOWED_USERS:-}" ]; then
+  step "Google sign-in (IAP) for ${SERVICE}"
+  gcloud services enable iap.googleapis.com cloudresourcemanager.googleapis.com --project "$PROJECT_ID"
+  gcloud run services update "$SERVICE" --region "$REGION" --iap
+  PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+  gcloud run services add-iam-policy-binding "$SERVICE" --region "$REGION" \
+    --member "serviceAccount:service-${PROJECT_NUMBER}@gcp-sa-iap.iam.gserviceaccount.com" \
+    --role roles/run.invoker >/dev/null
+  for email in ${ALLOWED_USERS//,/ }; do
+    gcloud iap web add-iam-policy-binding --resource-type=cloud-run --service="$SERVICE" \
+      --region="$REGION" --member="user:${email}" --role=roles/iap.httpsResourceAccessor >/dev/null
+    echo "  allowed: ${email}"
+  done
+fi
+
+URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
 step "Done"
 cat <<MSG
-Open the app (private; uses your gcloud login):
+Open the app:
+  ${URL}   (Google sign-in; only ALLOWED_USERS get in)
+Without ALLOWED_USERS the app stays private to your gcloud login:
   gcloud run services proxy ${SERVICE} --region ${REGION} --port 8090
   -> http://127.0.0.1:8090  (127.0.0.1, not localhost: avoids oversized-cookie errors)
 

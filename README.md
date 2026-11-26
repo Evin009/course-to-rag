@@ -129,9 +129,19 @@ gcloud auth login                     # opens your browser
 Create a project with billing enabled in the Cloud console, then:
 
 ```bash
-PROJECT_ID=your-project-id REGION=us-east1 ./deploy/gcp.sh
-gcloud run services proxy course-to-pdf --region us-east1 --port 8090   # open http://127.0.0.1:8090
+PROJECT_ID=your-project-id REGION=us-east1 ALLOWED_USERS="you@gmail.com,mentor@gmail.com" ./deploy/gcp.sh
 ```
+
+The script prints the app's link. Opening it asks for a Google sign-in, and
+only the accounts in `ALLOWED_USERS` get in (Cloud Run's built-in IAP). To
+let someone else in, re-run with their email added. Without
+`ALLOWED_USERS` the app stays private to your own gcloud login: open it with
+`gcloud run services proxy course-to-pdf --region us-east1 --port 8090` and
+http://127.0.0.1:8090.
+
+New project accepts an optional Canvas token, so someone can scan their own
+Canvas course: it is used for that scan only and never saved. Without one
+the app uses the server's token (Secret Manager).
 
 YouTube refuses downloads from cloud servers, so courses with YouTube videos
 wait for a local runner on a machine on an ordinary network. Keep this running
@@ -140,6 +150,15 @@ wait for a local runner on a machine on an ordinary network. Keep this running
 ```bash
 caffeinate -i python runner.py --project your-project-id   # needs ffmpeg, tesseract, deno, gcloud login
 ```
+
+To start it automatically at login and after crashes on a Mac, run
+`PROJECT_ID=your-project-id ./deploy/install-runner-mac.sh` once
+(`./deploy/install-runner-mac.sh uninstall` removes it). A row waiting for
+the runner also offers **Skip YouTube videos and extract now**: the course
+is extracted in the cloud straight away, and each YouTube video is listed as
+missing from the PDF.
+
+Not supported yet: see [docs/future-improvements.md](docs/future-improvements.md).
 
 `deploy/gcp.sh` is safe to re-run; it rebuilds the image (with Cloud
 Build, so Docker isn't needed locally) and updates the service and job.

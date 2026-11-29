@@ -19,7 +19,7 @@ export function NewProjectDialog({ config, projects, onCancel, onCreate, onOpenE
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [canvasToken, setCanvasToken] = useState("");
-  const [showToken, setShowToken] = useState(false);
+  const [showToken, setShowToken] = useState(true);
   const [serverDuplicate, setServerDuplicate] = useState<{ id: string; name: string } | null>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const detected = detectUrl(url);
@@ -90,15 +90,15 @@ export function NewProjectDialog({ config, projects, onCancel, onCreate, onOpenE
         )}
 
         {detected.kind === "canvas" && (
-          <details className="token-field" open={showToken || (config ? !config.canvas_token : false)}
+          <details className="token-field" open={showToken}
             onToggle={(e) => setShowToken((e.target as HTMLDetailsElement).open)}>
-            <summary>Use your own Canvas token (optional)</summary>
+            <summary>Your Canvas token</summary>
             <label className="field">
               <input className="input" type="password" value={canvasToken} onChange={(e) => setCanvasToken(e.target.value)}
                 placeholder="Paste a Canvas access token" autoComplete="off" spellCheck={false} maxLength={500} />
               <span className="field-hint">
-                Used only to scan this course. Not saved. Make one in Canvas: Account → Settings → New Access Token.
-                {config && !config.canvas_token && " This app has no Canvas token of its own, so one is needed for Canvas courses."}
+                Needed to scan your own Canvas course. Used only for this scan, not saved. Make one in Canvas: Account → Settings → New Access Token.
+                {config && (config.canvas_token ? " Leave empty to use this app's token." : " This app has no Canvas token of its own, so one is needed.")}
               </span>
             </label>
           </details>

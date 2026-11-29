@@ -114,7 +114,7 @@ export default function App() {
       {deleting && (
         <DeleteProjectDialog
           project={deleting}
-          pdfLocation={config ? config.pdf_location.replace("{folder}", deleting.slug) : null}
+          pdfLocation={config ? config.pdf_location.replace("{folder}", deleting.folder) : null}
           onCancel={() => setDeleting(null)}
           onConfirm={async (deletePdfs) => {
             await api.deleteProject(deleting.id, deletePdfs);

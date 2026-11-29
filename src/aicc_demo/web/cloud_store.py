@@ -35,8 +35,8 @@ class FirestoreProjectStore:
         snapshot = self.projects.document(project_id).get()
         return self._assemble(snapshot) if snapshot.exists else None
 
-    def create(self, name: str, url: str, slug: str, course_key: str | None = None) -> dict:
-        project = new_project(name, url, slug, course_key)
+    def create(self, name: str, url: str, slug: str, course_key: str | None = None, owner: str | None = None) -> dict:
+        project = new_project(name, url, slug, course_key, owner)
         fields = {k: v for k, v in project.items() if k not in ("id", "links")}
         self.projects.document(project["id"]).set(fields)
         return project

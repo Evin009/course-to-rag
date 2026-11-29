@@ -353,3 +353,6 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
 .login-overlay { background: var(--bg, #111); }
 .login { max-width: 380px; }
 .login h2 { margin: 0 0 6px; }
+.sidebar-user { justify-content: space-between; border-top: none; padding-top: 4px; }
+.sidebar-user strong { color: var(--text); font-weight: 600; }
+@media (max-width: 900px) { .sidebar-foot.sidebar-user { display: flex; gap: 8px; padding: 0; } }

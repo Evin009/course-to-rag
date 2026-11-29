@@ -139,6 +139,16 @@ let someone else in, re-run with their email added. Without
 `gcloud run services proxy course-to-pdf --region us-east1 --port 8090` and
 http://127.0.0.1:8090.
 
+For testers without a Google account in your organization, deploy with
+`ACCESS=password` instead: anyone with the link sees a login screen asking
+for **a name and the shared password** (`APP_PASSWORD` in `.env`, created
+on first run). The name keeps each tester's projects and PDFs apart
+(`gs://<bucket>/<name>/<project>/...`); using the same name again shows the
+same projects. Names aren't secret, so this only separates trusted testers.
+It is test scaffolding: all of it lives in `src/aicc_demo/web/test_login.py`
+and `web/src/components/LoginScreen.tsx`, and it is off unless
+`APP_PASSWORD` is set. Inside AICC, AICC's login replaces it.
+
 New project accepts an optional Canvas token, so someone can scan their own
 Canvas course: it is used for that scan only and never saved. Without one
 the app uses the server's token (Secret Manager).

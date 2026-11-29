@@ -10,6 +10,8 @@ import time
 import uuid
 from copy import deepcopy
 
+from aicc_demo.export import slugify
+
 # Statuses a link moves through; "skipped" is for rows that cannot be
 # extracted (Canvas SCORM packages).
 LINK_STATUSES = ("found", "queued", "running", "done", "failed", "skipped")
@@ -23,9 +25,10 @@ def now() -> float:
     return round(time.time(), 3)
 
 
-def new_project(name: str, url: str, slug: str, course_key: str | None = None) -> dict:
+def new_project(name: str, url: str, slug: str, course_key: str | None = None, owner: str | None = None) -> dict:
     return {
         "id": new_id(),
+        "owner": owner,
         "name": name,
         "slug": slug,
         "url": url,
@@ -34,6 +37,12 @@ def new_project(name: str, url: str, slug: str, course_key: str | None = None) -
         "scan": {"status": "idle", "error": None, "finished_at": None},
         "links": [],
     }
+
+
+def project_folder(project: dict) -> str:
+    """Where a project's PDFs are filed: `<owner>/<project>` when it has an owner, else `<project>`."""
+    owner = project.get("owner")
+    return f"{slugify(owner)}/{project['slug']}" if owner else project["slug"]
 
 
 def new_link(row: dict, position: int) -> dict:
@@ -94,9 +103,9 @@ class ProjectStore:
             project = self._projects.get(project_id)
             return deepcopy(project) if project else None
 
-    def create(self, name: str, url: str, slug: str, course_key: str | None = None) -> dict:
+    def create(self, name: str, url: str, slug: str, course_key: str | None = None, owner: str | None = None) -> dict:
         with self._lock:
-            project = new_project(name, url, slug, course_key)
+            project = new_project(name, url, slug, course_key, owner)
             self._projects[project["id"]] = project
             self._save()
             return deepcopy(project)

@@ -49,6 +49,10 @@ the order we expect to need them. Sizes are rough.
   cloud.
 
 ## Cloud and operations
+- **Test login names aren't secret.** The cloud test app's login is a
+  name plus one shared password; anyone with the password can type another
+  tester's name and see their projects. Fine for trusted testers. Goes away
+  with AICC's login (only `current_user` in `test_login.py` changes).
 - **USF login.** Replace Google sign-in with USF's Microsoft login (or
   AICC's admin login after integration). Needs USF IT to register the app.
 - **Stuck rows after a cloud task crashes.** A task killed by Cloud Run

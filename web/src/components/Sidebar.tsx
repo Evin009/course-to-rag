@@ -1,3 +1,4 @@
+import { api } from "../api";
 import type { AppConfig, ProjectSummary } from "../types";
 import { LayersIcon, PlusIcon, Spinner, TrashIcon } from "./Icons";
 
@@ -53,6 +54,14 @@ export function Sidebar({ projects, selectedId, config, onSelect, onNew, onDelet
         <span className={`dot ${config?.canvas_token ? "dot-ok" : "dot-warn"}`} aria-hidden="true" />
         {config ? (config.canvas_token ? "Canvas token connected" : "No Canvas token (.env)") : "Checking…"}
       </div>
+      {config?.user && (
+        <div className="sidebar-foot sidebar-user">
+          <span>Signed in as <strong>{config.user}</strong></span>
+          <button className="btn btn-ghost btn-small" onClick={() => api.logout().finally(() => location.reload())}>
+            Log out
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

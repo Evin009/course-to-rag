@@ -1,14 +1,11 @@
 """FastAPI app behind the web UI. Run it with `python webapp.py`."""
-import hashlib
-import hmac
 import io
 import os
 import re
-import time
 import zipfile
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +15,9 @@ from aicc_demo.canvas import load_token
 from aicc_demo.export import DEFAULT_PDF_DIR, slugify
 from aicc_demo.web.course_key import course_key
 from aicc_demo.web.pdf_store import LocalPdfStore
-from aicc_demo.web.store import ProjectStore
+from aicc_demo.web import test_login
+from aicc_demo.web.store import ProjectStore, project_folder
+from aicc_demo.web.test_login import current_user
 from aicc_demo.web.worker import Worker
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -31,19 +30,6 @@ class NewProject(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
     # Pasted by the user for this one scan; passed in memory, never stored.
     canvas_token: str | None = Field(default=None, max_length=500)
-
-
-class Login(BaseModel):
-    password: str = Field(max_length=200)
-
-
-SESSION_COOKIE = "aicc_session"
-SESSION_DAYS = 7
-
-
-def session_value(password: str) -> str:
-    """What the login cookie holds: derived from the password, so changing it logs everyone out."""
-    return hmac.new(password.encode(), b"aicc-session-v1", hashlib.sha256).hexdigest()
 
 
 class ScanRequest(BaseModel):
@@ -74,6 +60,7 @@ def summary(project: dict) -> dict:
         "id": project["id"],
         "name": project["name"],
         "slug": project["slug"],
+        "folder": project_folder(project),
         "url": project["url"],
         "course_key": project.get("course_key") or course_key(project["url"]),
         "created_at": project["created_at"],
@@ -119,26 +106,7 @@ def create_app(
     app = FastAPI(title="Course to PDF", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
     if app_password:
-        expected = session_value(app_password)
-
-        @app.middleware("http")
-        async def require_login(request, call_next):
-            # The page and its assets load freely (they hold no data) so they can show the login form.
-            path = request.url.path
-            if path.startswith("/api") and path != "/api/login":
-                if not hmac.compare_digest(request.cookies.get(SESSION_COOKIE, ""), expected):
-                    return JSONResponse(status_code=401, content={"detail": "login required"})
-            return await call_next(request)
-
-        @app.post("/api/login", status_code=204)
-        def login(body: Login):
-            if not hmac.compare_digest(body.password.encode(), app_password.encode()):
-                time.sleep(1)  # slows guessing; the password is long and random anyway
-                raise HTTPException(401, "Wrong password")
-            response = Response(status_code=204)
-            response.set_cookie(SESSION_COOKIE, expected, max_age=SESSION_DAYS * 86400,
-                                httponly=True, secure=True, samesite="lax", path="/")
-            return response
+        test_login.install(app, app_password)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc: RequestValidationError):
@@ -146,14 +114,21 @@ def create_app(
         detail = [{"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": detail})
 
-    def get_project(project_id: str) -> dict:
+    def visible(project: dict | None, user: str | None) -> bool:
+        # No login (local app): one shared workspace. With login: only your own projects.
+        return project is not None and (user is None or project.get("owner") == user)
+
+    def own_projects(user: str | None) -> list[dict]:
+        return [p for p in store.all() if visible(p, user)]
+
+    def get_project(project_id: str, user: str | None) -> dict:
         project = store.get(project_id)
-        if project is None:
+        if not visible(project, user):
             raise HTTPException(404, "Project not found")
         return project
 
     @app.get("/api/config")
-    def config() -> dict:
+    def config(user: str | None = Depends(current_user)) -> dict:
         try:
             load_token()
             canvas_ready = True
@@ -164,21 +139,22 @@ def create_app(
             "mode": "cloud" if not isinstance(pdf_store, LocalPdfStore) else "local",
             # "{folder}" is replaced by the project's folder name in the UI.
             "pdf_location": pdf_store.location("{folder}"),
+            "user": user,
         }
 
     @app.get("/api/projects")
-    def list_projects() -> list[dict]:
-        return [summary(p) for p in store.all()]
+    def list_projects(user: str | None = Depends(current_user)) -> list[dict]:
+        return [summary(p) for p in own_projects(user)]
 
     @app.post("/api/projects", status_code=201)
-    def create_project(body: NewProject) -> dict:
+    def create_project(body: NewProject, user: str | None = Depends(current_user)) -> dict:
         url = body.url.strip()
         if not re.match(r"https?://", url):
             raise HTTPException(422, "Enter a full link starting with https://")
         name = body.name.strip()
         slug = slugify(name)
         key = course_key(url)
-        for existing in store.all():
+        for existing in own_projects(user):
             if (existing.get("course_key") or course_key(existing["url"])) == key:
                 raise HTTPException(409, {
                     "message": f"This course already has a project: “{existing['name']}”",
@@ -187,17 +163,17 @@ def create_app(
                 })
             if existing["slug"] == slug:
                 raise HTTPException(409, {"message": f"A project named “{name}” already exists"})
-        project = store.create(name, url, slug, key)
+        project = store.create(name, url, slug, key, owner=user)
         worker.start_scan(project["id"], pasted_token(body.canvas_token))
         return public(store.get(project["id"]))
 
     @app.get("/api/projects/{project_id}")
-    def read_project(project_id: str) -> dict:
-        return with_runner(get_project(project_id), store)
+    def read_project(project_id: str, user: str | None = Depends(current_user)) -> dict:
+        return with_runner(get_project(project_id, user), store)
 
     @app.delete("/api/projects/{project_id}", status_code=204)
-    def delete_project(project_id: str, delete_pdfs: bool = False) -> None:
-        project = get_project(project_id)
+    def delete_project(project_id: str, delete_pdfs: bool = False, user: str | None = Depends(current_user)) -> None:
+        project = get_project(project_id, user)
         # A row only waiting for the local runner can go: the runner may be off for days.
         active = [
             l for l in project["links"]
@@ -216,23 +192,23 @@ def create_app(
         store.delete(project_id)
 
     @app.post("/api/projects/{project_id}/scan")
-    def rescan(project_id: str, body: ScanRequest | None = None) -> dict:
-        if get_project(project_id)["scan"]["status"] == "scanning":
+    def rescan(project_id: str, body: ScanRequest | None = None, user: str | None = Depends(current_user)) -> dict:
+        if get_project(project_id, user)["scan"]["status"] == "scanning":
             raise HTTPException(409, "A scan is already running")
         worker.start_scan(project_id, pasted_token(body.canvas_token if body else None))
         return public(store.get(project_id))
 
     @app.post("/api/projects/{project_id}/extract")
-    def extract(project_id: str, body: ExtractRequest) -> dict:
-        get_project(project_id)
+    def extract(project_id: str, body: ExtractRequest, user: str | None = Depends(current_user)) -> dict:
+        get_project(project_id, user)
         queued = worker.start_extract(project_id, body.link_ids, body.text_only)
         if not queued:
             raise HTTPException(409, "None of the selected rows can be extracted right now")
         return with_runner(store.get(project_id), store)
 
     @app.post("/api/projects/{project_id}/links/{link_id}/skip-youtube")
-    def skip_youtube(project_id: str, link_id: str) -> dict:
-        project = get_project(project_id)
+    def skip_youtube(project_id: str, link_id: str, user: str | None = Depends(current_user)) -> dict:
+        project = get_project(project_id, user)
         link = next((l for l in project["links"] if l["id"] == link_id), None)
         if link is None:
             raise HTTPException(404, "Row not found")
@@ -245,8 +221,8 @@ def create_app(
         return with_runner(store.get(project_id), store)
 
     @app.get("/api/projects/{project_id}/links/{link_id}/pdf")
-    def download_pdf(project_id: str, link_id: str):
-        link = next((l for l in get_project(project_id)["links"] if l["id"] == link_id), None)
+    def download_pdf(project_id: str, link_id: str, user: str | None = Depends(current_user)):
+        link = next((l for l in get_project(project_id, user)["links"] if l["id"] == link_id), None)
         if link is None or not pdf_store.exists(link.get("pdf_path")):
             raise HTTPException(404, "No PDF for this row yet")
         name = link["pdf_path"].rsplit("/", 1)[-1]
@@ -257,8 +233,8 @@ def create_app(
         )
 
     @app.get("/api/projects/{project_id}/pdfs.zip")
-    def download_all(project_id: str):
-        project = get_project(project_id)
+    def download_all(project_id: str, user: str | None = Depends(current_user)):
+        project = get_project(project_id, user)
         refs = [l["pdf_path"] for l in project["links"] if pdf_store.exists(l.get("pdf_path"))]
         if not refs:
             raise HTTPException(404, "No PDFs yet")

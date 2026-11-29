@@ -10,7 +10,7 @@ from aicc_demo import canvas, export
 from aicc_demo.extractor import extract_course
 from aicc_demo.sources import load_course
 from aicc_demo.web.pdf_store import pdf_name
-from aicc_demo.web.store import now
+from aicc_demo.web.store import now, project_folder
 
 # Two extractions at once: each is mostly downloads and ffmpeg, so a third
 # would mostly compete for the same bandwidth and CPU on a laptop.
@@ -110,7 +110,7 @@ def run_extraction(store, pdf_store, project_id: str, link_id: str, text_only: b
             **({"skip_youtube": True} if skip_youtube else {}),
         )
         store.update_link(project_id, link_id, progress="Saving PDF")
-        ref = pdf_store.save(result["pdf"], project["slug"], pdf_name(link["position"], result["title"]))
+        ref = pdf_store.save(result["pdf"], project_folder(project), pdf_name(link["position"], result["title"]))
     except Exception as exc:  # one failed course must not stop the others
         store.update_link(project_id, link_id, status="failed", progress="", error=str(exc)[:500], finished_at=now())
         return

@@ -37,8 +37,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   config: () => request<AppConfig>("/api/config"),
-  login: (password: string) =>
-    request<void>("/api/login", { method: "POST", body: JSON.stringify({ password }) }),
+  login: (name: string, password: string) =>
+    request<void>("/api/login", { method: "POST", body: JSON.stringify({ name, password }) }),
+  logout: () => request<void>("/api/logout", { method: "POST" }),
   projects: () => request<ProjectSummary[]>("/api/projects"),
   project: (id: string) => request<Project>(`/api/projects/${id}`),
   createProject: (name: string, url: string, canvasToken?: string) =>

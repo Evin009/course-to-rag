@@ -37,8 +37,9 @@ export interface ScanState {
 export interface ProjectSummary {
   id: string;
   name: string;
-  /** Folder name for the project's PDFs. */
   slug: string;
+  /** Folder for the project's PDFs (`<user>/<project>` when signed in). */
+  folder: string;
   url: string;
   /** Same value for every URL of the same course; one project per course. */
   course_key: string;
@@ -66,4 +67,6 @@ export interface AppConfig {
   mode: "local" | "cloud";
   /** Where PDFs go; "{folder}" stands for the project's folder name. */
   pdf_location: string;
+  /** Signed-in tester's name; null when the app has no login (one shared workspace). */
+  user: string | null;
 }
